@@ -3,8 +3,17 @@ import os
 from schemas import BusinessCardSchema
 
 
+_AIRTABLE_VARS = ("AIRTABLE_API_KEY", "AIRTABLE_BASE_ID", "AIRTABLE_TABLE_NAME")
+
+
 def vault_enabled() -> bool:
-    return bool(os.getenv("AIRTABLE_API_KEY"))
+    """The vault shows saved contacts, so it stays off unless a login protects the app."""
+    if not all(os.getenv(v) for v in _AIRTABLE_VARS):
+        return False
+    if not os.getenv("GRADIO_PASSWORD"):
+        print("Vault disabled: set GRADIO_PASSWORD, otherwise anyone could read the saved contacts.")
+        return False
+    return True
 
 
 def _table():

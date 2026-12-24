@@ -1,11 +1,12 @@
+import logging
 import os
-import tempfile
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
 import gradio as gr
+from gradio.processing_utils import save_bytes_to_cache
 
 from db import list_cards, save_card, vault_enabled
 from formatters import to_qr_image, to_vcard
@@ -15,10 +16,15 @@ from schemas import BusinessCardSchema
 _VAULT_ON = vault_enabled()
 _BACKEND = os.getenv("OCR_BACKEND", "openai")
 
+# Gradio keeps uploads and downloads in a temp folder. Check every 10 minutes and
+# delete whatever is older than 30.
+_DELETE_CACHE = (600, 1800)
+
 _PRIVACY_NOTICE = (
-    "*Images are not stored. Extracted contact info is saved to your private vault.*"
-    if _VAULT_ON
-    else "*Images are not stored. Processing happens in real time and nothing is saved.*"
+    ("*Demo mode: a fixed sample contact, no AI call. " if _BACKEND == "mock"
+     else "*The photo is sent to OpenAI to read the card. ")
+    + "Uploaded photos and generated files are deleted from this server within about 40 minutes. "
+    + ("The contact is saved to your private vault.*" if _VAULT_ON else "The contact itself is not saved.*")
 )
 
 
@@ -29,7 +35,11 @@ def run_extraction(image_path):
     with open(image_path, "rb") as f:
         image_bytes = f.read()
 
-    card = extract(image_bytes, BusinessCardSchema, backend=_BACKEND)
+    try:
+        card = extract(image_bytes, BusinessCardSchema, backend=_BACKEND)
+    except Exception:
+        logging.exception("Extraction failed")
+        raise gr.Error("Could not read this card. Try a sharper photo, or check the server log.") from None
 
     return (
         gr.update(visible=True),
@@ -60,11 +70,9 @@ def generate_output(full_name, company, title, emails_str, phones_str, website, 
     if _VAULT_ON:
         save_card(card)
 
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".vcf", mode="w", encoding="utf-8")
-    tmp.write(vcard_str)
-    tmp.close()
-
-    return tmp.name, qr_img, gr.update(visible=True)
+    # Written straight into Gradio's cache: a temp file of our own would never be cleaned up.
+    vcf_path = save_bytes_to_cache(vcard_str.encode("utf-8"), "contact.vcf", vcf_file.GRADIO_CACHE)
+    return vcf_path, qr_img, gr.update(visible=True)
 
 
 def refresh_vault():
@@ -93,7 +101,7 @@ def _clear_loading():
     return gr.update(value="", visible=False), gr.update(interactive=True)
 
 
-with gr.Blocks(title="Card2vCard", theme=gr.themes.Soft()) as demo:
+with gr.Blocks(title="Card2vCard", delete_cache=_DELETE_CACHE) as demo:
     with gr.Tab("Scan a card"):
         gr.Markdown("# Card2vCard")
         gr.Markdown(
@@ -154,6 +162,6 @@ with gr.Blocks(title="Card2vCard", theme=gr.themes.Soft()) as demo:
 
 if __name__ == "__main__":
     pwd = os.getenv("GRADIO_PASSWORD")
-    auth = [("remko", pwd)] if pwd else None
+    auth = [(os.getenv("GRADIO_USERNAME") or "admin", pwd)] if pwd else None
     demo.queue()
-    demo.launch(auth=auth)
+    demo.launch(auth=auth, theme=gr.themes.Soft())
