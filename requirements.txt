@@ -3,5 +3,5 @@ openai==3.76.1
 pydantic==2.14.4
 qrcode==8.3.1
 pillow==13.0.0
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 pyairtable==3.5.1
